@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>FastAPI + htmx 4 in one HTML</title>
+<script type="module" src="./asgi-patch.js"></script>
+<script type="module" src="https://pyscript.net/releases/2026.7.3/core.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/htmx.min.js"></script>
+<style>
+  body { font: 15px/1.6 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  #todos li { margin: .2rem 0; }
+</style>
+</head>
+<body>
+<h1>FastAPI × htmx 4（ブラウザ内）</h1>
+<p id="status">backend: 起動中…</p>
+
+<!-- 一覧は最初に api/todos を取ってきて差し込む -->
+<ul id="todos" hx-get="api/todos" hx-trigger="asgi-ready from:body"></ul>
+
+<!-- hx-boost：普通のフォームがそのまま fetch になる。
+     boost は既定でアドレスバーの URL を書き換える（pushState）が、api/… は実在しない URL なので止める -->
+<form action="api/todos" method="post" hx-boost="true" hx-push-url="false" hx-target="#todos" hx-swap="innerHTML">
+  <input name="title" placeholder="やること" required>
+  <button>追加</button>
+</form>
+
+<p><a href="api/about" hx-boost="true" hx-push-url="false" hx-target="#about">about を読み込む（普通のリンク）</a></p>
+<div id="about"></div>
+
+<!-- バックエンド：HTML 断片を返す FastAPI -->
+<script type="py" worker name="backend" data-asgi-prefix="api/"
+        config='{"packages": ["fastapi"], "files": {"./asgi_bridge.py": "./asgi_bridge.py"}}'>
+from html import escape
+from urllib.parse import parse_qs
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
+
+app = FastAPI()
+todos = ["牛乳を買う"]
+
+def render():
+    return "".join(f"<li>{escape(t)}</li>" for t in todos)
+
+@app.get("/api/todos", response_class=HTMLResponse)
+async def list_todos():
+    return render()
+
+@app.post("/api/todos", response_class=HTMLResponse)
+async def add_todo(request: Request):
+    # Form() は python-multipart が要るが Pyodide 向けに入らないので、urlencoded を自前で読む
+    form = parse_qs((await request.body()).decode())
+    todos.append(form["title"][0])
+    return render()
+
+@app.get("/api/about", response_class=HTMLResponse)
+async def about():
+    return "<p>この断片も <b>ブラウザ内の FastAPI</b> が返しました。</p>"
+
+from polyscript import xworker
+import asgi_bridge
+asgi_bridge.serve(app, xworker)
+</script>
+
+<script type="module">
+  window.asgiReady.then(() => {
+    document.getElementById('status').textContent = 'backend: ready';
+    document.body.dispatchEvent(new Event('asgi-ready'));
+  });
+</script>
+</body>
+</html>
