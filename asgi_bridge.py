@@ -6,6 +6,9 @@ PyScript の worker (type="py") の中で動く。アプリには依存しない
     from polyscript import xworker   # worker タグのスクリプト本体で import して渡す
     import asgi_bridge
     asgi_bridge.serve(app, xworker)  # lifespan の startup が終わるとホストへ ready を送る
+
+    # /data 以下を IndexedDB に永続化したいとき
+    asgi_bridge.serve(app, xworker, persist="/data")
 """
 import asyncio
 from urllib.parse import urlsplit, unquote
@@ -112,12 +115,65 @@ async def handle(app, req, port):
         _post(port, {"type": "body", "chunk": tb.encode(), "more": False})
 
 
-def serve(app, xworker):
+def persist_with_idbfs(app, mount="/data"):
+    """mount 以下を IndexedDB に永続化する ASGI ミドルウェア（ブラウザ専用）。
+
+    Pyodide のファイルシステムはメモリ上にあり、ページを閉じると消える。
+    Emscripten の IDBFS をマウントし、次のタイミングで同期する:
+      - lifespan.startup をアプリに渡す前: IndexedDB → メモリ（保存済みデータを戻す）
+      - GET / HEAD 以外のリクエストが終わった後: メモリ → IndexedDB（変更を保存）
+    """
+    import js
+    import pyodide_js
+
+    FS = pyodide_js.FS
+    FS.mkdirTree(mount)
+    FS.mount(FS.filesystems.IDBFS, js.Object.new(), mount)
+    lock = asyncio.Lock()   # 同期を重ねて走らせない（同時に来たリクエストの保存を順番に流す）
+
+    def _syncfs(populate):
+        fut = asyncio.get_running_loop().create_future()
+
+        def done(err):
+            cb.destroy()
+            if err:
+                fut.set_exception(RuntimeError(str(err)))
+            else:
+                fut.set_result(None)
+
+        cb = create_proxy(done)
+        FS.syncfs(populate, cb)
+        return fut
+
+    async def syncfs(populate):
+        async with lock:
+            await _syncfs(populate)
+
+    async def wrapped(scope, receive, send):
+        if scope["type"] == "lifespan":
+            async def receive_after_load():
+                msg = await receive()
+                if msg["type"] == "lifespan.startup":
+                    await syncfs(True)
+                return msg
+            return await app(scope, receive_after_load, send)
+        await app(scope, receive, send)
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD"):
+            await syncfs(False)
+
+    return wrapped
+
+
+def serve(app, xworker, *, persist=None):
     """ホストページからのメッセージを受けて handle() に回す。
 
+    persist にパス（例: "/data"）を渡すと、そのディレクトリを IndexedDB に永続化する。
     onmessage はここで同期的に登録し、lifespan の startup が終わったら ready を1回送る。
     asgi-patch.js は Python が動き出す前に xworker.onmessage を付けているので取りこぼさない。
     """
+    if persist:
+        app = persist_with_idbfs(app, persist)
+
     def post(msg):
         xworker.postMessage(to_js(msg, dict_converter=Object.fromEntries))
 
