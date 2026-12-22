@@ -55,6 +55,13 @@ def _render_request(payload):
     target = rest[slash:] if slash >= 0 else "/"
     host = rest[:slash] if slash >= 0 else rest
 
+    # ページがサブディレクトリにあるとき（例: https://example.github.io/repo/）、
+    # パスは /repo/api/... になる。Microdot には root_path の仕組みがないので、
+    # ページの位置（rootPath）を取り除いて /api/... として渡す
+    root = payload.rootPath or ""
+    if root and (target == root or target.startswith(root + "/") or target.startswith(root + "?")):
+        target = target[len(root):] or "/"
+
     body = _to_bytes(payload.body)
     lines = ["{} {} HTTP/1.1".format(payload.method, target)]
     names = set()
