@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Microdot (MicroPython) + htmx 4 in one HTML</title>
+<script type="module" src="https://uniras.github.io/asgi_bridge/asgi-patch.js"></script>
+<script type="module" src="https://pyscript.net/releases/2026.7.3/core.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/htmx.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4.0.2/dist/ext/hx-sse.js"></script>
+<style>
+  body { font: 15px/1.6 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  #todos li { margin: .2rem 0; cursor: pointer; user-select: none; }
+  #todos li.done { text-decoration: line-through; color: #999; }
+  #todos li.new { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background: #fff3a8; } to { background: transparent; } }
+  .meta { color: #666; font-size: 13px; }
+  .over { color: #c00; }
+  pre { background: #f4f4f4; padding: .6rem; white-space: pre-wrap; min-height: 1.6em; }
+</style>
+</head>
+<body>
+<h1>Microdot × htmx 4（ブラウザ内・MicroPython）</h1>
+<p id="status">backend: 起動中…</p>
+
+<p class="meta"><span id="summary">0 件</span>
+  <button hx-post="api/todos/clear-done" hx-target="#todos" hx-swap="innerHTML">完了済みを削除</button></p>
+<!-- 一覧は最初に api/todos を取ってきて差し込む（項目クリックで完了/未完了：MicroPython から API を呼ぶ） -->
+<ul id="todos" hx-get="api/todos" hx-trigger="asgi-ready from:body"></ul>
+
+<!-- hx-boost：普通のフォームがそのまま fetch になる。
+     boost は既定でアドレスバーの URL を書き換える（pushState）が、api/… は実在しない URL なので止める -->
+<form action="api/todos" method="post" hx-boost="true" hx-push-url="false" hx-target="#todos" hx-swap="innerHTML">
+  <input id="title" name="title" placeholder="やること" required>
+  <button id="add" disabled>追加</button>
+  <span class="meta" id="count">0 / 30</span>
+</form>
+
+<p><a href="api/about" hx-boost="true" hx-push-url="false" hx-target="#about">about を読み込む（普通のリンク）</a></p>
+<div id="about"></div>
+
+<h2>SSE（Microdot の with_sse × htmx 4 の hx-sse）</h2>
+<div id="clock-wrap" class="meta">接続待ち…</div>
+
+<p><button id="b-stats" disabled>統計を取得（MicroPython から fetch）</button></p>
+<pre id="stats"></pre>
+
+<!-- バックエンド：Microdot（Flask 風）を MicroPython の worker で動かす。uvicorn でも動く（serve の行以外） -->
+<script type="mpy" worker name="backend" data-asgi-prefix="api/" config='{"files": {"{MD}": "https://cdn.jsdelivr.net/gh/miguelgrinberg/microdot@v2.8.0/src/microdot", "{MD}/__init__.py": "./microdot/", "{MD}/microdot.py": "./microdot/", "{MD}/sse.py": "./microdot/", "{MD}/helpers.py": "./microdot/", "https://uniras.github.io/asgi_bridge/microdot_bridge.py": "./microdot_bridge.py"}}'>
+import asyncio, sys, time
+from microdot import Microdot, abort
+from microdot.sse import with_sse
+
+def escape(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+app = Microdot()
+todos = [{"id": 1, "title": "牛乳を買う", "done": False}]
+HTML = {"Content-Type": "text/html; charset=UTF-8"}
+
+def render():
+    return "".join('<li data-id="{}"{}>{}</li>'.format(t["id"], ' class="done"' if t["done"] else "", escape(t["title"]))
+                   for t in todos)
+
+@app.get("/api/todos")
+async def list_todos(request):
+    return render(), 200, HTML
+
+@app.post("/api/todos")
+async def add_todo(request):
+    title = request.form.get("title", "").strip()
+    if title:
+        todos.append({"id": max([t["id"] for t in todos] + [0]) + 1, "title": title, "done": False})
+    return render(), 200, HTML
+
+@app.post("/api/todos/<int:todo_id>/toggle")
+async def toggle_todo(request, todo_id):
+    for t in todos:
+        if t["id"] == todo_id:
+            t["done"] = not t["done"]
+            return {"id": todo_id, "done": t["done"]}
+    abort(404)
+
+@app.post("/api/todos/clear-done")
+async def clear_done(request):
+    todos[:] = [t for t in todos if not t["done"]]
+    return render(), 200, HTML
+
+@app.get("/api/stats")
+async def stats(request):
+    longest = max(todos, key=lambda t: len(t["title"]))["title"] if todos else None
+    return {"count": len(todos), "done": sum(1 for t in todos if t["done"]),
+            "longest": longest, "runtime": sys.implementation.name}
+
+def now():
+    if sys.platform == "webassembly":
+        import js
+        return js.Date.new().toLocaleTimeString("ja-JP")   # ブラウザのタイムゾーンで表示
+    t = time.localtime()
+    return "{:d}:{:02d}:{:02d}".format(t[3], t[4], t[5])
+
+@app.get("/api/clock")
+@with_sse
+async def clock(request, sse):
+    # 非同期ジェネレーターは MicroPython で使えないので、SSE は sse.send() で1件ずつ送る
+    while True:
+        await sse.send("<b>{}</b>".format(now()))
+        await asyncio.sleep(1)
+
+@app.get("/api/about")
+async def about(request):
+    return "<p>この断片も <b>ブラウザ内の Microdot（MicroPython）</b> が返しました。</p>", 200, HTML
+
+if sys.platform == "webassembly":
+    from polyscript import xworker
+    import microdot_bridge
+    microdot_bridge.serve(app, xworker)
+</script>
+
+
+<!-- フロントの動き：MicroPython。htmx が差し替えた DOM に後から手を入れる -->
+<script type="mpy">
+import json
+import js
+from pyscript import document, fetch, when
+
+MAX_LEN = 30
+last_count = 0
+
+def items():
+    nodes = document.querySelectorAll("#todos li")
+    return [nodes[i] for i in range(nodes.length)]
+
+def refresh(highlight_new=False):
+    """一覧が差し替わるたびに：件数を更新し、増えた分を光らせる（完了状態はサーバーが class で返す）"""
+    global last_count
+    lis = items()
+    if highlight_new and last_count and len(lis) > last_count:   # 初回表示では光らせない
+        lis[-1].classList.add("new")
+    last_count = len(lis)
+    n_done = sum(1 for li in lis if li.classList.contains("done"))
+    document.querySelector("#summary").textContent = f"{len(lis)} 件（完了 {n_done} 件）"
+
+# htmx 4 は差し替え後に htmx:after:swap を発火する（バブリングするので body で受ける）
+@when("htmx:after:swap", "body")
+def after_swap(event):
+    if event.target.tagName == "FORM":      # フォームから追加したときは入力欄を空にする
+        box = document.querySelector("#title")
+        box.value = ""
+        check_input()
+    refresh(highlight_new=True)
+
+# 項目クリックで完了/未完了を切り替え（イベント委譲）。見た目を先に変えて、API で保存する
+@when("click", "#todos")
+async def toggle(event):
+    li = event.target.closest("li")
+    if not li:
+        return
+    li.classList.toggle("done")
+    refresh()
+    res = await fetch(f"api/todos/{li.dataset.id}/toggle", method="POST")
+    data = await res.json()
+    if data["done"] != li.classList.contains("done"):   # サーバーと食い違ったらサーバーに合わせる
+        li.classList.toggle("done")
+        refresh()
+
+# 入力中の文字数チェック：空や長すぎるときは追加ボタンを押せなくする
+def check_input():
+    value = document.querySelector("#title").value
+    n = len(value)
+    counter = document.querySelector("#count")
+    counter.textContent = f"{n} / {MAX_LEN}"
+    if n > MAX_LEN:
+        counter.classList.add("over")
+    else:
+        counter.classList.remove("over")
+    document.querySelector("#add").disabled = (not value.strip()) or n > MAX_LEN
+
+@when("input", "#title")
+def on_input(event):
+    check_input()
+
+# MicroPython から直接 fetch：パッチ経由でブラウザ内の FastAPI に届く
+@when("click", "#b-stats")
+async def load_stats(event):
+    res = await fetch("api/stats")
+    if res.status != 200:   # エラー時は JSON として読まずにそのまま表示する
+        document.querySelector("#stats").textContent = "{} {}".format(res.status, await res.text())
+        return
+    data = await res.json()
+    document.querySelector("#stats").textContent = json.dumps(data)
+
+# バックエンドの準備ができたら：状態表示を更新し、htmx に一覧を取りにいかせる
+await js.window.asgiReady
+document.querySelector("#status").textContent = "backend: ready"
+document.querySelector("#b-stats").disabled = False
+document.body.dispatchEvent(js.Event.new("asgi-ready"))   # hx-trigger="asgi-ready from:body"
+
+# SSE はバックエンドの準備ができてから接続する（hx-sse:connect は要素が処理された時点で繋ぎにいくため）
+wrap = document.querySelector("#clock-wrap")
+wrap.innerHTML = '<div hx-sse:connect="api/clock" hx-swap="innerHTML">…</div>'
+js.htmx.process(wrap)
+</script>
+</body>
+</html>
