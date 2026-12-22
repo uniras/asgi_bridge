@@ -5,12 +5,13 @@
 //   <script type="module" src="asgi-patch.js"></script>
 //   <script type="module" src="https://pyscript.net/releases/…/core.js"></script>
 //   <script type="py" worker name="backend" data-asgi-prefix="api/" config='…'>…</script>
+//   （MicroPython の worker なら type="mpy"。worker 側は microdot_bridge.py）
 //
 // data-asgi-prefix の付いた worker タグがバックエンドになる。プレフィックス以外の URL は素通し。
 // window.asgiReady は、バックエンドの lifespan startup が終わったら解決する Promise。
 
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
-const SELECTOR = 'script[type="py"][worker][data-asgi-prefix]';
+const SELECTOR = 'script[worker][data-asgi-prefix]';   // type="py"（Pyodide）でも type="mpy"（MicroPython）でも
 const realFetch = window.fetch.bind(window);
 
 let backend = null;          // { xw, prefixPath, rootPath }
