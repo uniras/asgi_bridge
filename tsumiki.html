@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>ツミキ</title>
+
+  <!-- バックエンド API のコードが使うライブラリ -->
+  <script type="importmap">
+  {
+    "imports": {
+      "hono": "https://cdn.jsdelivr.net/npm/hono@5.0.5/dist/index.js",
+      "hono/html": "https://cdn.jsdelivr.net/npm/hono@5.0.5/dist/helper/html/index.js"
+    }
+  }
+  </script>
+  <script src="https://uniras.github.io/asgi_bridge/in_browser_backend.js" data-name="tsumiki"></script>
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.1.1/css/pico.min.css" />
+  <style>
+    :root {
+      --pico-font-size: 100%;
+      --mat: #17483a;
+      --accent: #1d6b53;
+      --accent-hover: #165340;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --accent: #23795a; --accent-hover: #2b8f6b; }
+    }
+    /* Pico の配色は :root で細かく指定されているため、body で上書きする */
+    body {
+      --pico-primary-background: var(--accent);
+      --pico-primary-border: var(--accent);
+      --pico-primary-hover-background: var(--accent-hover);
+      --pico-primary-hover-border: var(--accent-hover);
+      --pico-primary-focus: rgb(60 170 130 / 0.4);
+      --pico-progress-color: var(--accent);
+    }
+    body > main { max-width: 1120px; padding-block: 1rem; }
+    h1 { --pico-font-size: 1.6rem; margin: 0; letter-spacing: 0.08em; }
+    h2 { --pico-font-size: 1.05rem; margin: 0; }
+    article { margin: 0 0 1rem; }
+
+    .page-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1rem; margin-bottom: 1rem; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; grid-template-areas: "game side" "achievements side"; gap: 1.25rem; align-items: start; }
+    .game { grid-area: game; }
+    .side { grid-area: side; }
+    #achievements { grid-area: achievements; }
+
+    /* --- インゲーム --- */
+    .stage {
+      position: relative; aspect-ratio: 1; max-height: calc(100svh - 6rem); margin-inline: auto; overflow: hidden;
+      background: var(--mat); border-radius: 10px; outline: none;
+    }
+    .stage canvas { display: block; width: 100%; height: 100%; }
+    .overlay {
+      position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.75rem;
+      padding: 1rem; text-align: center; color: #fff; background: rgb(8 32 25 / 0.82); overflow: auto;
+    }
+    .overlay[hidden] { display: none; }
+    .overlay p { margin: 0; color: #dcebe4; }
+    .overlay .headline { font-size: 1.5rem; font-weight: 700; color: #fff; }
+    .overlay .score { font-size: 2.6rem; font-weight: 700; line-height: 1.1; color: #fff; font-variant-numeric: tabular-nums; }
+    .overlay ul { padding: 0; margin: 0; }
+    .overlay li { list-style: none; color: #f4d35e; margin: 0; }
+    .overlay button { width: auto; margin: 0; padding-inline: 2rem; }
+    .overlay .keys { display: grid; grid-template-columns: auto auto; gap: 0.2rem 1rem; text-align: left; font-size: 0.85rem; color: #dcebe4; }
+
+    .touch { display: none; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-top: 0.5rem; }
+    .touch button { margin: 0; padding: 0.7rem 0; font-size: 0.9rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+    @media (pointer: coarse) {
+      .touch { display: grid; }
+      .overlay .keys { display: none; }
+    }
+
+    /* --- アウトゲーム --- */
+    .profile form { margin: 0; }
+    .profile [role="group"] { margin-bottom: 0.75rem; }
+    .profile [role="group"] button { flex: 0 0 auto; width: auto; white-space: nowrap; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin: 0; }
+    .stats dt { font-size: 0.75rem; font-weight: 400; color: var(--pico-muted-color); }
+    .stats dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    .panel-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; }
+    .panel-title [role="group"] { width: auto; margin: 0; }
+    .panel-title [role="group"] button { padding: 0.25rem 0.75rem; font-size: 0.8rem; }
+
+    .ranking { padding: 0; margin: 0; }
+    .ranking li {
+      display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) auto; gap: 0 0.5rem; align-items: baseline;
+      list-style: none; margin: 0; padding: 0.4rem 0.5rem; border-radius: 6px;
+    }
+    .ranking li + li { margin-top: 2px; }
+    .ranking li.mine { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+    .ranking .rank { color: var(--pico-muted-color); font-variant-numeric: tabular-nums; }
+    .ranking .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ranking .points { font-weight: 700; font-variant-numeric: tabular-nums; }
+    .ranking small { grid-column: 2 / -1; color: var(--pico-muted-color); }
+
+    .achievements { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0 1.5rem; padding: 0; margin: 0; }
+    .achievements li { list-style: none; margin: 0; padding: 0.55rem 0; border-top: 1px solid var(--pico-muted-border-color); }
+    .achievements .row { display: flex; justify-content: space-between; gap: 0.5rem; }
+    .achievements .done { color: var(--accent); font-weight: 700; white-space: nowrap; }
+    @media (prefers-color-scheme: dark) { .achievements .done { color: #5fd3a6; } }
+    .achievements small { color: var(--pico-muted-color); }
+    .achievements progress { height: 0.35rem; margin: 0.35rem 0 0; }
+    .empty { color: var(--pico-muted-color); margin: 0; }
+
+    @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "game" "side" "achievements"; } }
+    @media (max-width: 640px) {
+      .stage { aspect-ratio: auto; height: calc(100svh - 12.5rem); min-height: 400px; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="page-header">
+      <h1>ツミキ</h1>
+      <dev-toolbar></dev-toolbar>
+    </header>
+
+    <div class="layout">
+      <!-- ==========================================
+           インゲーム：Canvas とクラスで動く（通信は開始時と終了時だけ）
+           ========================================== -->
+      <section class="game" aria-label="ゲーム">
+        <div class="stage" id="stage" tabindex="-1">
+          <canvas></canvas>
+
+          <div class="overlay" data-screen="title">
+            <p class="headline">積んで、そろえて、消す</p>
+            <button type="button" data-action="start">はじめる</button>
+            <div class="keys">
+              <span>← →</span><span>移動</span>
+              <span>↑ / X・Z</span><span>右回転・左回転</span>
+              <span>↓</span><span>速く落とす</span>
+              <span>スペース</span><span>一番下まで落とす</span>
+              <span>C</span><span>ホールド</span>
+              <span>P</span><span>一時停止</span>
+            </div>
+          </div>
+
+          <div class="overlay" data-screen="paused" hidden>
+            <p class="headline">一時停止中</p>
+            <button type="button" data-action="resume">つづける</button>
+          </div>
+
+          <div class="overlay" data-screen="result" hidden>
+            <p class="headline">ゲームオーバー</p>
+            <p class="score" data-result="score"></p>
+            <p data-result="detail"></p>
+            <p data-result="status" role="status"></p>
+            <ul data-result="achievements"></ul>
+            <button type="button" class="secondary" data-action="resend" hidden>記録をもう一度送る</button>
+            <button type="button" data-action="start">もう一度遊ぶ</button>
+          </div>
+        </div>
+
+        <div class="touch" aria-label="タッチ操作">
+          <button type="button" class="secondary" data-key="hold">ホールド</button>
+          <button type="button" class="secondary" data-key="rotateLeft">左回転</button>
+          <button type="button" class="secondary" data-key="rotateRight">右回転</button>
+          <button type="button" class="secondary" data-key="pause">停止</button>
+          <button type="button" data-key="left">←</button>
+          <button type="button" data-key="right">→</button>
+          <button type="button" data-key="softDrop">↓</button>
+          <button type="button" data-key="hardDrop">落とす</button>
+        </div>
+      </section>
+
+      <!-- ==========================================
+           アウトゲーム：htmx がバックエンドの HTML を差し込むだけ
+           ========================================== -->
+      <aside class="side">
+        <article id="profile" class="profile" hx-get="/api/profile" hx-swap="innerHTML"
+          hx-trigger="load, user-changed from:body, play-finished from:body">
+          <span aria-busy="true">読み込み中...</span>
+        </article>
+        <article id="ranking" hx-get="/api/ranking" hx-swap="innerHTML"
+          hx-trigger="load, user-changed from:body, play-finished from:body, profile-changed from:body">
+          <span aria-busy="true">読み込み中...</span>
+        </article>
+      </aside>
+      <article id="achievements" hx-get="/api/achievements" hx-swap="innerHTML"
+        hx-trigger="load, user-changed from:body, play-finished from:body">
+        <span aria-busy="true">読み込み中...</span>
+      </article>
+    </div>
+  </main>
+
+  <!-- ==========================================
+       1. バックエンド：テーブルと API（移植するのはこの 2 つのタグ）
+       ========================================== -->
+  <!-- テーブルを変えるときは、このタグを書き換えず、下に ALTER TABLE などのタグを足す -->
+  <script type="text/sql">
+    CREATE TABLE players (
+      user_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+    CREATE TABLE plays (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      score INTEGER NOT NULL DEFAULT 0,
+      lines INTEGER NOT NULL DEFAULT 0,
+      level INTEGER NOT NULL DEFAULT 1,
+      pieces INTEGER NOT NULL DEFAULT 0,
+      max_combo INTEGER NOT NULL DEFAULT 0,
+      quads INTEGER NOT NULL DEFAULT 0,
+      perfects INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX plays_by_score ON plays (score DESC);
+    CREATE INDEX plays_by_user ON plays (user_id, score DESC);
+    CREATE TABLE unlocked_achievements (
+      user_id TEXT NOT NULL,
+      achievement_id TEXT NOT NULL,
+      unlocked_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, achievement_id)
+    );
+  </script>
+
+  <script type="module" data-backend>
+    import { Hono } from 'hono';
+    import { html } from 'hono/html';
+
+    // --- マスターデータ ---
+    // 得点の数値はここだけで管理し、プレイ開始時にゲームへ渡す
+    const RULES = {
+      lineScores: [0, 100, 300, 500, 800], // 同時に消した列数ごとの点（× レベル）
+      comboBonus: 50,                      // 連続で消すたびの加点（× レベル）
+      perfectBonus: 1000,                  // 盤面を空にしたときの加点（× レベル）
+      linesPerLevel: 10,
+      softDrop: 1,                         // 1 マスごとの点
+      hardDrop: 2,
+    };
+
+    // value が goal に届いたら解除。value は下の getStats の結果から取る
+    const ACHIEVEMENTS = [
+      { id: 'first_play', name: 'はじめのひと積み', desc: '1回遊ぶ', goal: 1, value: (s) => s.plays },
+      { id: 'plays_10', name: '常連さん', desc: '10回遊ぶ', goal: 10, value: (s) => s.plays },
+      { id: 'quad_1', name: 'まとめて四列', desc: '4列を同時に消す', goal: 1, value: (s) => s.quads },
+      { id: 'quad_10', name: '四列職人', desc: '4列同時消しを累計10回', goal: 10, value: (s) => s.quads },
+      { id: 'combo_5', name: '止まらない手', desc: '5回続けて列を消す', goal: 5, value: (s) => s.best_combo },
+      { id: 'perfect_1', name: 'さら地', desc: '盤面を空にする', goal: 1, value: (s) => s.perfects },
+      { id: 'lines_40', name: '四十列', desc: '1プレイで40列消す', goal: 40, value: (s) => s.best_lines },
+      { id: 'level_5', name: '目が慣れてきた', desc: 'レベル5に届く', goal: 5, value: (s) => s.best_level },
+      { id: 'score_10000', name: '一万点', desc: '1プレイで10,000点', goal: 10000, value: (s) => s.best_score },
+      { id: 'score_50000', name: '五万点', desc: '1プレイで50,000点', goal: 50000, value: (s) => s.best_score },
+      { id: 'total_100', name: '百列', desc: '累計100列消す', goal: 100, value: (s) => s.total_lines },
+      { id: 'total_500', name: '五百列', desc: '累計500列消す', goal: 500, value: (s) => s.total_lines },
+    ];
+
+    const app = new Hono().basePath('/api');
+
+    app.use(async (c, next) => {
+      const user = await c.env.AUTH.getUser(c.req.raw);
+      if (!user) return c.text('ログインが必要です', 401);
+      c.set('user', user);
+      await next();
+    });
+
+    const fmt = (n) => Number(n).toLocaleString('ja-JP');
+
+    const getStats = (c) => c.env.DB.prepare(`
+      SELECT COUNT(*) AS plays,
+        COALESCE(MAX(score), 0) AS best_score, COALESCE(MAX(lines), 0) AS best_lines,
+        COALESCE(MAX(level), 0) AS best_level, COALESCE(MAX(max_combo), 0) AS best_combo,
+        COALESCE(SUM(lines), 0) AS total_lines, COALESCE(SUM(quads), 0) AS quads,
+        COALESCE(SUM(perfects), 0) AS perfects
+      FROM plays WHERE user_id = ? AND finished_at IS NOT NULL`)
+      .bind(c.get('user').id).first();
+
+    // --- インゲーム用（JSON） ---
+
+    // プレイ開始：ID と得点ルールを渡す
+    app.post('/plays', async (c) => {
+      const { DB } = c.env;
+      const user = c.get('user');
+      const [, play] = await DB.batch([
+        DB.prepare('INSERT INTO players (user_id, name) VALUES (?, ?) ON CONFLICT DO NOTHING')
+          .bind(user.id, user.name),
+        DB.prepare('INSERT INTO plays (user_id, started_at) VALUES (?, ?)').bind(user.id, Date.now()),
+      ]);
+      return c.json({ playId: play.meta.last_row_id, rules: RULES }, 201);
+    });
+
+    // 置いたブロックごとの消した列数から、サーバー側で得点を計算し直す（送られた得点は使わない）
+    function scorePlay({ clears, softCells, hardCells }) {
+      const r = {
+        score: softCells * RULES.softDrop + hardCells * RULES.hardDrop,
+        lines: 0, level: 1, pieces: clears.length, maxCombo: 0, quads: 0, perfects: 0,
+      };
+      let combo = 0;
+      clears.forEach((n, i) => {
+        if (n === 0) { combo = 0; return; }
+        combo += 1;
+        r.lines += n;
+        r.score += (RULES.lineScores[n] + RULES.comboBonus * (combo - 1)) * r.level;
+        r.maxCombo = Math.max(r.maxCombo, combo);
+        if (n === 4) r.quads += 1;
+        // 置いたマス数（4 × 個数）と消したマス数（10 × 列数）が同じなら盤面は空
+        if ((i + 1) * 4 === r.lines * 10) {
+          r.perfects += 1;
+          r.score += RULES.perfectBonus * r.level;
+        }
+        r.level = Math.floor(r.lines / RULES.linesPerLevel) + 1;
+      });
+      return r;
+    }
+
+    const isCount = (n) => Number.isInteger(n) && n >= 0;
+
+    // あり得ない記録を弾く（完全な不正対策ではない）
+    function isPlausible({ clears, softCells, hardCells }, elapsedMs) {
+      if (!Array.isArray(clears) || clears.length > 20000) return false;
+      if (!clears.every((n) => isCount(n) && n <= 4)) return false;
+      if (!isCount(softCells) || !isCount(hardCells)) return false;
+      let filled = 0;
+      for (const n of clears) {
+        filled += 4 - n * 10;
+        if (filled < 0) return false; // 置いた分より多く消している
+      }
+      return softCells + hardCells <= clears.length * 24 && clears.length * 50 <= elapsedMs;
+    }
+
+    // プレイ終了：同じ ID を何度送っても、記録されるのは 1 回だけ
+    app.post('/plays/:id/finish', async (c) => {
+      const { DB } = c.env;
+      const userId = c.get('user').id;
+      const id = Number(c.req.param('id'));
+      const findPlay = () => DB.prepare('SELECT * FROM plays WHERE id = ? AND user_id = ?').bind(id, userId).first();
+
+      let play = await findPlay();
+      if (!play) return c.json({ error: 'プレイが見つかりません' }, 404);
+
+      const now = Date.now();
+      let unlocked = [];
+      if (!play.finished_at) {
+        const report = await c.req.json().catch(() => null);
+        if (!report || !isPlausible(report, now - play.started_at)) {
+          return c.json({ error: '記録の内容が正しくありません' }, 400);
+        }
+        const r = scorePlay(report);
+        await DB.prepare(`
+          UPDATE plays SET finished_at = ?, score = ?, lines = ?, level = ?, pieces = ?,
+            max_combo = ?, quads = ?, perfects = ?
+          WHERE id = ? AND finished_at IS NULL`)
+          .bind(now, r.score, r.lines, r.level, r.pieces, r.maxCombo, r.quads, r.perfects, id).run();
+        play = await findPlay();
+        unlocked = await unlockAchievements(c, now);
+      }
+
+      const { higher } = await DB.prepare(
+        'SELECT COUNT(*) AS higher FROM plays WHERE finished_at IS NOT NULL AND score > ?').bind(play.score).first();
+      const { best_score: best } = await getStats(c);
+      return c.json({
+        score: play.score, lines: play.lines, level: play.level,
+        rank: higher + 1, isBest: play.score > 0 && play.score === best,
+        achievements: unlocked.map(({ name, desc }) => ({ name, desc })),
+      });
+    });
+
+    async function unlockAchievements(c, now) {
+      const { DB } = c.env;
+      const stats = await getStats(c);
+      const reached = ACHIEVEMENTS.filter((a) => a.value(stats) >= a.goal);
+      if (reached.length === 0) return [];
+      const results = await DB.batch(reached.map((a) => DB
+        .prepare('INSERT INTO unlocked_achievements (user_id, achievement_id, unlocked_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
+        .bind(c.get('user').id, a.id, now)));
+      return reached.filter((_, i) => results[i].meta.changes > 0);
+    }
+
+    // --- アウトゲーム用（HTML フラグメント） ---
+
+    async function renderProfile(c) {
+      const user = c.get('user');
+      const saved = await c.env.DB.prepare('SELECT name FROM players WHERE user_id = ?').bind(user.id).first('name');
+      const stats = await getStats(c);
+      return c.html(html`
+        <form hx-post="/api/profile" hx-target="#profile" hx-swap="innerHTML">
+          <fieldset role="group">
+            <input name="name" value="${saved ?? user.name}" maxlength="12" aria-label="プレイヤー名" autocomplete="off" required />
+            <button type="submit" class="secondary">名前を変更</button>
+          </fieldset>
+        </form>
+        <dl class="stats">
+          <div><dt>自己ベスト</dt><dd>${fmt(stats.best_score)}</dd></div>
+          <div><dt>累計の列数</dt><dd>${fmt(stats.total_lines)}</dd></div>
+          <div><dt>プレイ回数</dt><dd>${fmt(stats.plays)}</dd></div>
+        </dl>
+      `);
+    }
+
+    app.get('/profile', renderProfile);
+
+    app.post('/profile', async (c) => {
+      const body = await c.req.parseBody();
+      const name = String(body.name || '').trim().slice(0, 12);
+      if (name) {
+        await c.env.DB.prepare(`
+          INSERT INTO players (user_id, name) VALUES (?, ?)
+          ON CONFLICT (user_id) DO UPDATE SET name = excluded.name`)
+          .bind(c.get('user').id, name).run();
+        c.header('HX-Trigger', 'profile-changed'); // ランキングの名前も読み直してもらう
+      }
+      return renderProfile(c);
+    });
+
+    app.get('/ranking', async (c) => {
+      const userId = c.get('user').id;
+      const mineOnly = c.req.query('scope') === 'me';
+      const { results: plays } = await c.env.DB.prepare(`
+        SELECT plays.user_id, plays.score, plays.lines, plays.level, plays.finished_at, players.name
+        FROM plays JOIN players ON players.user_id = plays.user_id
+        WHERE plays.finished_at IS NOT NULL ${mineOnly ? 'AND plays.user_id = ?' : ''}
+        ORDER BY plays.score DESC, plays.finished_at LIMIT 10`)
+        .bind(...(mineOnly ? [userId] : [])).all();
+
+      const tab = (label, scope, active) => html`
+        <button type="button" class="${active ? '' : 'outline'} secondary" aria-pressed="${active}"
+          hx-get="/api/ranking?scope=${scope}" hx-target="#ranking" hx-swap="innerHTML">${label}</button>`;
+
+      return c.html(html`
+        <div class="panel-title">
+          <h2>ハイスコア</h2>
+          <div role="group">${tab('全員', 'all', !mineOnly)}${tab('自分', 'me', mineOnly)}</div>
+        </div>
+        ${plays.length === 0
+          ? html`<p class="empty">まだ記録がありません</p>`
+          : html`<ol class="ranking">${plays.map((p, i) => html`
+              <li class="${p.user_id === userId && !mineOnly ? 'mine' : ''}">
+                <span class="rank">${i + 1}</span>
+                <span class="name">${p.name}</span>
+                <span class="points">${fmt(p.score)}</span>
+                <small>${p.lines}列・レベル${p.level}・${new Date(p.finished_at).toLocaleDateString('ja-JP', { timeZone: 'Asia/Tokyo' })}</small>
+              </li>`)}</ol>`}
+      `);
+    });
+
+    app.get('/achievements', async (c) => {
+      const stats = await getStats(c);
+      const { results } = await c.env.DB
+        .prepare('SELECT achievement_id FROM unlocked_achievements WHERE user_id = ?')
+        .bind(c.get('user').id).all();
+      const unlocked = new Set(results.map((r) => r.achievement_id));
+
+      return c.html(html`
+        <div class="panel-title">
+          <h2>実績</h2>
+          <span>${unlocked.size} / ${ACHIEVEMENTS.length}</span>
+        </div>
+        <ul class="achievements">
+          ${ACHIEVEMENTS.map((a) => {
+            const done = unlocked.has(a.id);
+            const value = Math.min(a.value(stats), a.goal);
+            return html`
+              <li>
+                <div class="row">
+                  <strong>${a.name}</strong>
+                  ${done ? html`<span class="done">達成</span>` : html`<small>${fmt(value)} / ${fmt(a.goal)}</small>`}
+                </div>
+                <small>${a.desc}</small>
+                ${done ? '' : html`<progress value="${value}" max="${a.goal}" aria-label="${a.name}の進み具合"></progress>`}
+              </li>`;
+          })}
+        </ul>
+      `);
+    });
+
+    export default app;
+  </script>
+
+  <!-- ==========================================
+       2. フロントエンド：インゲーム
+       ========================================== -->
+  <script type="module">
+    const COLS = 10;
+    const ROWS = 22;   // 上の 2 段は画面に出ない出現場所
+    const HIDDEN = 2;
+
+    // --- ブロックの形 ---
+    const SHAPES = {
+      I: { size: 4, color: '#6cc5ee', cells: [[0, 1], [1, 1], [2, 1], [3, 1]] },
+      O: { size: 2, color: '#f4d35e', cells: [[0, 0], [1, 0], [0, 1], [1, 1]] },
+      T: { size: 3, color: '#ef8fb9', cells: [[1, 0], [0, 1], [1, 1], [2, 1]] },
+      S: { size: 3, color: '#f3efe4', cells: [[1, 0], [2, 0], [0, 1], [1, 1]] },
+      Z: { size: 3, color: '#ea5b44', cells: [[0, 0], [1, 0], [1, 1], [2, 1]] },
+      J: { size: 3, color: '#96a5ff', cells: [[0, 0], [0, 1], [1, 1], [2, 1]] },
+      L: { size: 3, color: '#f29a3c', cells: [[2, 0], [0, 1], [1, 1], [2, 1]] },
+    };
+
+    // 回転したときに壁や床を避けるずらし方（y は上が正）
+    const KICKS = {
+      normal: {
+        a: [[0, 0], [-1, 0], [-1, 1], [0, -2], [-1, -2]],
+        b: [[0, 0], [1, 0], [1, -1], [0, 2], [1, 2]],
+        c: [[0, 0], [1, 0], [1, 1], [0, -2], [1, -2]],
+        d: [[0, 0], [-1, 0], [-1, -1], [0, 2], [-1, 2]],
+        byTurn: { '01': 'a', '21': 'a', '10': 'b', '12': 'b', '23': 'c', '03': 'c', '32': 'd', '30': 'd' },
+      },
+      long: {
+        a: [[0, 0], [-2, 0], [1, 0], [-2, -1], [1, 2]],
+        b: [[0, 0], [2, 0], [-1, 0], [2, 1], [-1, -2]],
+        c: [[0, 0], [-1, 0], [2, 0], [-1, 2], [2, -1]],
+        d: [[0, 0], [1, 0], [-2, 0], [1, -2], [-2, 1]],
+        byTurn: { '01': 'a', '32': 'a', '10': 'b', '23': 'b', '12': 'c', '03': 'c', '21': 'd', '30': 'd' },
+      },
+    };
+
+    class Piece {
+      constructor(type) {
+        this.type = type;
+        this.turn = 0;
+        this.x = type === 'O' ? 4 : 3;
+        this.y = 0;
+      }
+
+      cells(x = this.x, y = this.y, turn = this.turn) {
+        const { size, cells } = SHAPES[this.type];
+        return cells.map(([cx, cy]) => {
+          for (let i = 0; i < turn; i++) [cx, cy] = [size - 1 - cy, cx];
+          return [x + cx, y + cy];
+        });
+      }
+
+      kicks(toTurn) {
+        const table = this.type === 'I' ? KICKS.long : KICKS.normal;
+        return this.type === 'O' ? [[0, 0]] : table[table.byTurn[`${this.turn}${toTurn}`]];
+      }
+    }
+
+    class Board {
+      rows = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+
+      fits(cells) {
+        return cells.every(([x, y]) => x >= 0 && x < COLS && y < ROWS && (y < 0 || !this.rows[y][x]));
+      }
+
+      place(cells, type) {
+        for (const [x, y] of cells) if (y >= 0) this.rows[y][x] = type;
+      }
+
+      fullRows() {
+        return this.rows.flatMap((row, y) => (row.every(Boolean) ? [y] : []));
+      }
+
+      remove(fullRows) {
+        this.rows = this.rows.filter((_, y) => !fullRows.includes(y));
+        while (this.rows.length < ROWS) this.rows.unshift(Array(COLS).fill(null));
+      }
+
+      isEmpty() {
+        return this.rows.every((row) => row.every((cell) => !cell));
+      }
+    }
+
+    // 7 種類を 1 組にして混ぜ、偏りをなくす
+    class PieceQueue {
+      types = [];
+
+      peek(count) {
+        while (this.types.length < count) {
+          const bag = Object.keys(SHAPES);
+          for (let i = bag.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [bag[i], bag[j]] = [bag[j], bag[i]];
+          }
+          this.types.push(...bag);
+        }
+        return this.types.slice(0, count);
+      }
+
+      next() {
+        this.peek(1);
+        return this.types.shift();
+      }
+    }
+
+    // ルールと進行だけを担当し、画面や通信のことは知らない。結果はイベントで知らせる
+    class Game extends EventTarget {
+      static LOCK_DELAY = 500;
+      static MAX_LOCK_RESETS = 15;
+      static CLEAR_TIME = 200;
+
+      board = new Board();
+      queue = new PieceQueue();
+      piece = null;
+      held = null;
+      canHold = true;
+      over = false;
+      clearing = null;      // 消える途中の列 { rows, time }
+      softDropping = false;
+      score = 0;
+      lines = 0;
+      combo = 0;
+      clears = [];          // 置いたブロックごとの消した列数（終了時に送る）
+      softCells = 0;
+      hardCells = 0;
+
+      constructor(rules) {
+        super();
+        this.rules = rules;
+        this.spawn();
+      }
+
+      get level() { return Math.floor(this.lines / this.rules.linesPerLevel) + 1; }
+
+      get fallInterval() {
+        const n = Math.min(this.level, 20) - 1;
+        const normal = 1000 * (0.8 - n * 0.007) ** n;
+        return this.softDropping ? Math.min(normal, 40) : normal;
+      }
+
+      get report() {
+        return { clears: this.clears, softCells: this.softCells, hardCells: this.hardCells };
+      }
+
+      spawn(type = this.queue.next()) {
+        this.piece = new Piece(type);
+        this.fallTime = 0;
+        this.lockTime = 0;
+        this.lockResets = 0;
+        if (!this.board.fits(this.piece.cells())) return this.finish();
+        this.tryMove(0, 1);
+      }
+
+      finish() {
+        this.over = true;
+        this.dispatchEvent(new Event('over'));
+      }
+
+      tryMove(dx, dy) {
+        const { piece } = this;
+        if (!this.board.fits(piece.cells(piece.x + dx, piece.y + dy))) return false;
+        piece.x += dx;
+        piece.y += dy;
+        this.delayLock(dy > 0);
+        return true;
+      }
+
+      // 動かせた分だけ固定を遅らせる。無限に粘れないよう回数に上限を付ける
+      delayLock(fell) {
+        if (fell) this.lockTime = 0;
+        else if (this.lockResets < Game.MAX_LOCK_RESETS) {
+          this.lockTime = 0;
+          this.lockResets += 1;
+        }
+      }
+
+      get isActive() { return !this.over && !this.clearing; }
+
+      move(dx) { return this.isActive && this.tryMove(dx, 0); }
+
+      rotate(direction) {
+        if (!this.isActive) return;
+        const { piece } = this;
+        const turn = (piece.turn + direction + 4) % 4;
+        for (const [kx, ky] of piece.kicks(turn)) {
+          if (this.board.fits(piece.cells(piece.x + kx, piece.y - ky, turn))) {
+            piece.x += kx;
+            piece.y -= ky;
+            piece.turn = turn;
+            this.delayLock(false);
+            return;
+          }
+        }
+      }
+
+      landingY() {
+        let { y } = this.piece;
+        while (this.board.fits(this.piece.cells(this.piece.x, y + 1))) y += 1;
+        return y;
+      }
+
+      hardDrop() {
+        if (!this.isActive) return;
+        const y = this.landingY();
+        this.hardCells += y - this.piece.y;
+        this.score += (y - this.piece.y) * this.rules.hardDrop;
+        this.piece.y = y;
+        this.lock();
+      }
+
+      hold() {
+        if (!this.isActive || !this.canHold) return;
+        const { type } = this.piece;
+        this.spawn(this.held ?? undefined);
+        this.held = type;
+        this.canHold = false;
+      }
+
+      lock() {
+        const cells = this.piece.cells();
+        this.board.place(cells, this.piece.type);
+        this.piece = null;
+        this.canHold = true;
+
+        const rows = this.board.fullRows();
+        this.clears.push(rows.length);
+        if (rows.length > 0) {
+          this.clearing = { rows, time: 0 };
+          return;
+        }
+        this.combo = 0;
+        if (cells.every(([, y]) => y < HIDDEN)) return this.finish(); // 全部が画面の外で固まった
+        this.spawn();
+      }
+
+      finishClearing() {
+        const { rows } = this.clearing;
+        const { level, rules } = this;
+        this.clearing = null;
+        this.board.remove(rows);
+        this.combo += 1;
+        this.score += (rules.lineScores[rows.length] + rules.comboBonus * (this.combo - 1)) * level;
+        const perfect = this.board.isEmpty();
+        if (perfect) this.score += rules.perfectBonus * level;
+        this.lines += rows.length;
+        this.dispatchEvent(new CustomEvent('clear', {
+          detail: { count: rows.length, combo: this.combo, perfect, levelUp: this.level > level },
+        }));
+        this.spawn();
+      }
+
+      update(dt) {
+        if (this.over) return;
+        if (this.clearing) {
+          this.clearing.time += dt;
+          if (this.clearing.time >= Game.CLEAR_TIME) this.finishClearing();
+          return;
+        }
+        this.fallTime += dt;
+        while (this.piece && this.fallTime >= this.fallInterval) {
+          this.fallTime -= this.fallInterval;
+          if (!this.tryMove(0, 1)) { this.fallTime = 0; break; }
+          if (this.softDropping) {
+            this.softCells += 1;
+            this.score += this.rules.softDrop;
+          }
+        }
+        if (this.landingY() === this.piece.y) {
+          this.lockTime += dt;
+          if (this.lockTime >= Game.LOCK_DELAY) this.lock();
+        }
+      }
+    }
+
+    // Game の状態を読んで描くだけ
+    class Renderer {
+      messages = [];
+
+      constructor(canvas) {
+        this.canvas = canvas;
+        this.ctx = canvas.getContext('2d');
+        this.font = getComputedStyle(document.body).fontFamily;
+        this.reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+        new ResizeObserver(() => { this.resize(); this.draw(this.game); }).observe(canvas);
+        this.resize();
+      }
+
+      // 縦長の画面ではホールドと次のブロックを盤面の上に、横長では左右に置く
+      resize() {
+        const { clientWidth: w, clientHeight: h } = this.canvas;
+        const dpr = window.devicePixelRatio || 1;
+        this.canvas.width = Math.round(w * dpr);
+        this.canvas.height = Math.round(h * dpr);
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this.width = w;
+        this.height = h;
+        this.tall = h > w * 1.15;
+        const [unitsX, unitsY] = this.tall ? [10.6, 23.8] : [21.6, 21];
+        const cell = Math.floor(Math.min(w / unitsX, h / unitsY));
+        this.cell = cell;
+        this.boardX = Math.round((w - cell * COLS) / 2);
+        this.boardY = Math.round(this.tall ? (h - cell * 23.4) / 2 + cell * 3.2 : (h - cell * 20) / 2);
+      }
+
+      announce(text) { this.messages.push({ text, time: 0 }); }
+
+      update(dt) {
+        for (const m of this.messages) m.time += dt;
+        this.messages = this.messages.filter((m) => m.time < 1100);
+      }
+
+      block(x, y, size, color) {
+        const { ctx } = this;
+        const gap = Math.max(1, size * 0.04);
+        const s = size - gap * 2;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.roundRect(x + gap, y + gap, s, s, size * 0.14);
+        ctx.fill();
+        ctx.fillStyle = 'rgb(255 255 255 / 0.35)';
+        ctx.fillRect(x + size * 0.18, y + gap + s * 0.08, size * 0.64, s * 0.1);
+        ctx.fillStyle = 'rgb(0 0 0 / 0.16)';
+        ctx.fillRect(x + size * 0.18, y + gap + s * 0.82, size * 0.64, s * 0.1);
+      }
+
+      // 箱の中央にブロックを 1 つ描く
+      preview(type, centerX, centerY, size, dim = false) {
+        if (!type) return;
+        const { cells, color } = SHAPES[type];
+        const xs = cells.map(([x]) => x);
+        const ys = cells.map(([, y]) => y);
+        const left = centerX - ((Math.min(...xs) + Math.max(...xs) + 1) / 2) * size;
+        const top = centerY - ((Math.min(...ys) + Math.max(...ys) + 1) / 2) * size;
+        this.ctx.globalAlpha = dim ? 0.4 : 1;
+        for (const [x, y] of cells) this.block(left + x * size, top + y * size, size, color);
+        this.ctx.globalAlpha = 1;
+      }
+
+      text(value, x, y, size, { align = 'left', color = '#fff', weight = 700 } = {}) {
+        const { ctx } = this;
+        ctx.font = `${weight} ${Math.max(11, size)}px ${this.font}`;
+        ctx.textAlign = align;
+        ctx.fillStyle = color;
+        ctx.fillText(value, x, y);
+      }
+
+      drawMat() {
+        const { ctx, cell, boardX, boardY } = this;
+        ctx.fillStyle = '#17483a';
+        ctx.fillRect(0, 0, this.width, this.height);
+        ctx.fillStyle = '#0f3529';
+        ctx.fillRect(boardX, boardY, cell * COLS, cell * 20);
+        ctx.strokeStyle = 'rgb(200 235 215 / 0.13)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 1; x < COLS; x++) {
+          ctx.moveTo(boardX + x * cell + 0.5, boardY);
+          ctx.lineTo(boardX + x * cell + 0.5, boardY + cell * 20);
+        }
+        for (let y = 1; y < 20; y++) {
+          ctx.moveTo(boardX, boardY + y * cell + 0.5);
+          ctx.lineTo(boardX + cell * COLS, boardY + y * cell + 0.5);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = 'rgb(200 235 215 / 0.55)';
+        ctx.strokeRect(boardX - 0.5, boardY - 0.5, cell * COLS + 1, cell * 20 + 1);
+      }
+
+      drawBoard(game) {
+        const { ctx, cell, boardX, boardY } = this;
+        const at = (x, y) => [boardX + x * cell, boardY + (y - HIDDEN) * cell];
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(boardX, boardY, cell * COLS, cell * 20);
+        ctx.clip();
+
+        game.board.rows.forEach((row, y) => row.forEach((type, x) => {
+          if (type) this.block(...at(x, y), cell, SHAPES[type].color);
+        }));
+
+        if (game.piece) {
+          const { piece } = game;
+          const { color } = SHAPES[piece.type];
+          ctx.strokeStyle = color;
+          ctx.lineWidth = Math.max(1.5, cell * 0.07);
+          ctx.globalAlpha = 0.6;
+          for (const [x, y] of piece.cells(piece.x, game.landingY())) {
+            const [px, py] = at(x, y);
+            ctx.strokeRect(px + cell * 0.14, py + cell * 0.14, cell * 0.72, cell * 0.72);
+          }
+          ctx.globalAlpha = 1;
+          for (const [x, y] of piece.cells()) this.block(...at(x, y), cell, color);
+        }
+
+        if (game.clearing) {
+          const t = Math.min(1, game.clearing.time / Game.CLEAR_TIME);
+          ctx.fillStyle = `rgb(255 255 255 / ${this.reduceMotion.matches ? 0.5 : 0.9 * (1 - t) + 0.1})`;
+          const width = this.reduceMotion.matches ? COLS * cell : COLS * cell * (1 - t * 0.6);
+          for (const y of game.clearing.rows) {
+            ctx.fillRect(boardX + (COLS * cell - width) / 2, at(0, y)[1], width, cell);
+          }
+        }
+        ctx.restore();
+      }
+
+      drawSides(game) {
+        const { cell, boardX, boardY } = this;
+        const muted = '#b9d6ca';
+        if (this.tall) {
+          const top = boardY - cell * 3.2;
+          const right = boardX + cell * COLS;
+          this.text('ホールド', boardX, top + cell * 0.6, cell * 0.5, { color: muted, weight: 400 });
+          this.preview(game.held, boardX + cell * 1.3, top + cell * 1.9, cell * 0.6, !game.canHold);
+          this.text('次', right - cell * 4.4, top + cell * 0.6, cell * 0.5, { color: muted, weight: 400 });
+          game.queue.peek(2).forEach((type, i) => {
+            this.preview(type, right - cell * (3.3 - i * 2.4), top + cell * 1.9, cell * (i ? 0.45 : 0.6));
+          });
+          const middle = boardX + cell * 4.1;
+          this.text(game.score.toLocaleString('ja-JP'), middle, top + cell * 1.5, cell * 0.85, { align: 'center' });
+          this.text(`レベル${game.level}・${game.lines}列`, middle, top + cell * 2.5, cell * 0.45, { align: 'center', color: muted, weight: 400 });
+          return;
+        }
+        const left = boardX - cell * 5.3;
+        const label = (name, y) => this.text(name, left, boardY + cell * y, cell * 0.5, { color: muted, weight: 400 });
+        label('ホールド', 0.6);
+        this.preview(game.held, left + cell * 2, boardY + cell * 2.2, cell * 0.85, !game.canHold);
+        [['スコア', game.score.toLocaleString('ja-JP')], ['レベル', game.level], ['消した列', game.lines]]
+          .forEach(([name, value], i) => {
+            label(name, 5.6 + i * 2.6);
+            this.text(value, left, boardY + cell * (6.8 + i * 2.6), cell * 1);
+          });
+        const right = boardX + cell * COLS + cell * 0.7;
+        this.text('次', right, boardY + cell * 0.6, cell * 0.5, { color: muted, weight: 400 });
+        game.queue.peek(5).forEach((type, i) => {
+          this.preview(type, right + cell * 2, boardY + cell * (2.2 + i * 3), cell * (i ? 0.7 : 0.85));
+        });
+      }
+
+      drawMessages() {
+        const { ctx, cell, boardX, boardY } = this;
+        this.messages.forEach((m, i) => {
+          const t = m.time / 1100;
+          const rise = this.reduceMotion.matches ? 0 : t * cell * 1.5;
+          ctx.globalAlpha = 1 - t ** 3;
+          ctx.shadowColor = 'rgb(0 0 0 / 0.7)';
+          ctx.shadowBlur = cell * 0.4;
+          this.text(m.text, boardX + cell * 5, boardY + cell * (6 + i * 1.6) - rise, cell * 1.2, { align: 'center' });
+          ctx.shadowBlur = 0;
+          ctx.globalAlpha = 1;
+        });
+      }
+
+      draw(game) {
+        this.game = game;
+        this.drawMat();
+        if (!game) return;
+        this.drawBoard(game);
+        this.drawSides(game);
+        this.drawMessages();
+      }
+    }
+
+    // キーボードとタッチを同じ操作名にまとめ、押しっぱなしの連続移動も受け持つ
+    class Input {
+      static KEYS = {
+        ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'softDrop', ArrowUp: 'rotateRight',
+        KeyX: 'rotateRight', KeyZ: 'rotateLeft', Space: 'hardDrop', KeyC: 'hold',
+        ShiftLeft: 'hold', ShiftRight: 'hold', KeyP: 'pause', Escape: 'pause',
+      };
+      static REPEAT_DELAY = 150;
+      static REPEAT_INTERVAL = 35;
+
+      direction = 0;
+      pressed = new Set();
+
+      constructor({ isPlaying, onAction, onSoftDrop, buttons }) {
+        this.onAction = onAction;
+        this.onSoftDrop = onSoftDrop;
+        addEventListener('keydown', (e) => {
+          const action = Input.KEYS[e.code];
+          if (!action || !isPlaying() || e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.target.closest?.('input, select, textarea')) return;
+          e.preventDefault(); // 矢印やスペースで画面が動かないようにする
+          if (!e.repeat) this.press(action);
+        });
+        addEventListener('keyup', (e) => this.release(Input.KEYS[e.code]));
+        for (const button of buttons) {
+          const action = button.dataset.key;
+          button.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            if (isPlaying()) this.press(action);
+          });
+          for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+            button.addEventListener(type, () => this.release(action));
+          }
+          button.addEventListener('contextmenu', (e) => e.preventDefault());
+        }
+      }
+
+      press(action) {
+        this.pressed.add(action);
+        if (action === 'left' || action === 'right') {
+          this.direction = action === 'left' ? -1 : 1;
+          this.repeatTime = -Input.REPEAT_DELAY;
+        }
+        if (action === 'softDrop') this.onSoftDrop(true);
+        else this.onAction(action);
+      }
+
+      release(action) {
+        if (!this.pressed.delete(action)) return;
+        if (action === 'softDrop') this.onSoftDrop(false);
+        this.direction = this.pressed.has('left') ? -1 : this.pressed.has('right') ? 1 : 0;
+      }
+
+      releaseAll() {
+        for (const action of [...this.pressed]) this.release(action);
+      }
+
+      update(dt) {
+        if (!this.direction) return;
+        this.repeatTime += dt;
+        while (this.repeatTime >= Input.REPEAT_INTERVAL) {
+          this.repeatTime -= Input.REPEAT_INTERVAL;
+          this.onAction(this.direction < 0 ? 'left' : 'right');
+        }
+      }
+    }
+
+    // 画面の切り替えと、バックエンドとのやりとり（開始と終了の 2 回だけ）
+    class GameApp {
+      // 開始時の通信に失敗しても遊べるようにするための控え（記録は残らない）
+      static OFFLINE_RULES = {
+        lineScores: [0, 100, 300, 500, 800], comboBonus: 50, perfectBonus: 1000,
+        linesPerLevel: 10, softDrop: 1, hardDrop: 2,
+      };
+
+      game = null;
+      playId = null;
+      screen = 'title';
+
+      constructor(stage, buttons) {
+        this.stage = stage;
+        this.renderer = new Renderer(stage.querySelector('canvas'));
+        this.input = new Input({
+          isPlaying: () => this.screen === 'playing',
+          onAction: (action) => this.act(action),
+          onSoftDrop: (on) => { if (this.game) this.game.softDropping = on; },
+          buttons,
+        });
+        stage.addEventListener('click', (e) => {
+          const action = e.target.closest('[data-action]')?.dataset.action;
+          if (action === 'start') this.start();
+          if (action === 'resume') this.resume();
+          if (action === 'resend') this.sendResult();
+        });
+        addEventListener('keydown', (e) => {
+          // defaultPrevented は、一時停止を始めたのと同じキー入力。続けて再開しないよう無視する
+          if (e.defaultPrevented || e.repeat || e.target.closest?.('input, select, button')) return;
+          if (this.screen === 'paused' && e.code === 'KeyP') this.resume();
+          if (['title', 'result'].includes(this.screen) && e.code === 'Enter') this.start();
+        });
+        addEventListener('blur', () => this.pause());
+        document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
+        // プレイの持ち主が変わるので、ユーザーを切り替えたら最初に戻す
+        document.body.addEventListener('user-changed', () => { this.game = null; this.show('title'); this.renderer.draw(null); });
+
+        this.renderer.draw(null);
+        requestAnimationFrame((t) => { this.lastTime = t; this.loop(t); });
+      }
+
+      show(screen) {
+        this.screen = screen;
+        for (const el of this.stage.querySelectorAll('[data-screen]')) el.hidden = el.dataset.screen !== screen;
+      }
+
+      act(action) {
+        const { game } = this;
+        ({
+          left: () => game.move(-1),
+          right: () => game.move(1),
+          rotateRight: () => game.rotate(1),
+          rotateLeft: () => game.rotate(-1),
+          hardDrop: () => game.hardDrop(),
+          hold: () => game.hold(),
+          pause: () => this.pause(),
+        })[action]();
+      }
+
+      async start() {
+        if (this.screen === 'starting') return;
+        this.show('starting');
+        let play = { playId: null, rules: GameApp.OFFLINE_RULES };
+        try {
+          play = await this.post('/api/plays');
+        } catch (e) {
+          console.error('プレイを開始できませんでした。記録なしで続けます', e);
+        }
+        this.playId = play.playId;
+        const game = new Game(play.rules);
+        this.renderer.messages = [];
+        this.game = game;
+        game.addEventListener('over', () => this.finish());
+        game.addEventListener('clear', ({ detail: d }) => {
+          const { renderer } = this;
+          if (d.perfect) renderer.announce('さら地！');
+          else if (d.count === 4) renderer.announce('4列！');
+          if (d.combo >= 2) renderer.announce(`${d.combo}連続`);
+          if (d.levelUp) renderer.announce(`レベル${game.level}`);
+        });
+        this.show('playing');
+        this.stage.focus({ preventScroll: true });
+      }
+
+      pause() {
+        if (this.screen !== 'playing') return;
+        this.input.releaseAll();
+        this.show('paused');
+      }
+
+      resume() {
+        this.show('playing');
+        this.stage.focus({ preventScroll: true });
+      }
+
+      finish() {
+        this.input.releaseAll();
+        this.renderer.messages = [];
+        const { game } = this;
+        this.setResult({
+          score: game.score.toLocaleString('ja-JP'),
+          detail: `${game.lines}列・レベル${game.level}`,
+        });
+        this.show('result');
+        this.sendResult();
+      }
+
+      setResult(values) {
+        for (const [name, value] of Object.entries(values)) {
+          this.stage.querySelector(`[data-result="${name}"]`).textContent = value;
+        }
+      }
+
+      async sendResult() {
+        const { game, playId } = this;
+        const resend = this.stage.querySelector('[data-action="resend"]');
+        const list = this.stage.querySelector('[data-result="achievements"]');
+        list.replaceChildren();
+        resend.hidden = true;
+        if (!playId) return this.setResult({ status: 'バックエンドにつながらなかったため、記録していません' });
+
+        this.setResult({ status: '記録しています...' });
+        try {
+          const result = await this.post(`/api/plays/${playId}/finish`, game.report);
+          if (this.game !== game) return; // 送信中に次のプレイやユーザー切り替えがあった
+          this.setResult({
+            score: result.score.toLocaleString('ja-JP'),
+            status: result.isBest ? `自己ベスト！ 全体で${result.rank}位` : `全体で${result.rank}位`,
+          });
+          list.replaceChildren(...result.achievements.map((a) => {
+            const li = document.createElement('li');
+            li.textContent = `実績を達成: ${a.name}（${a.desc}）`;
+            return li;
+          }));
+          document.body.dispatchEvent(new CustomEvent('play-finished')); // 右側のパネルを読み直す
+        } catch (e) {
+          console.error(e);
+          if (this.game !== game) return;
+          this.setResult({ status: `記録できませんでした（${e.message}）` });
+          resend.hidden = false;
+        }
+      }
+
+      async post(url, body) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: body && JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+        return data;
+      }
+
+      loop(time) {
+        const dt = Math.min(100, time - this.lastTime); // 止まっていた時間を一気に進めない
+        this.lastTime = time;
+        if (this.screen === 'playing') {
+          this.input.update(dt);
+          this.game.update(dt);
+          this.renderer.update(dt);
+          this.renderer.draw(this.game);
+        }
+        requestAnimationFrame((t) => this.loop(t));
+      }
+    }
+
+    new GameApp(document.getElementById('stage'), document.querySelectorAll('.touch [data-key]'));
+  </script>
+</body>
+</html>
