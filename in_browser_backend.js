@@ -7,6 +7,7 @@
  *   src="in-browser-backend.js" data-name="my-app"  … <head> に置く。data-name は保存データの名前
  *   type="text/sql"              … マイグレーション。書いた順に 1 回ずつ実行する
  *   type="module" data-backend  … バックエンド本体。最後に export default app; と書く
+ *   下の 2 つは、中身を書く代わりに src で外部ファイルを指定できる（Chrome などの file:// では不可。ローカルサーバーで開く）
  *
  * バックエンドは Cloudflare Workers などと同じ形で、fetch(request, env, ctx) を持つものを
  * export default する。Hono の app はそのまま渡せる。env の中身は次の 2 つ
@@ -391,10 +392,19 @@
   document.addEventListener('readystatechange', () => {
     if (document.readyState !== 'interactive') return;
     backendScript = document.querySelector('script[data-backend]');
-    if (backendScript) document.implementation.createHTMLDocument().adoptNode(backendScript);
+    // src で外部ファイルを指定した場合は、同じ URL のモジュールが 2 回実行されることはないので、そのままでよい
+    if (backendScript && !backendScript.src) document.implementation.createHTMLDocument().adoptNode(backendScript);
   });
 
-  const loadBackend = () => new Promise((ok, ng) => {
+  const checkBackend = (value) => {
+    if (typeof value?.fetch === 'function') return value;
+    throw new Error('バックエンドに fetch を持つものの export default がありません');
+  };
+
+  const loadBackend = async () => checkBackend(
+    backendScript?.src ? (await import(backendScript.src)).default : await loadInlineBackend());
+
+  const loadInlineBackend = () => new Promise((ok, ng) => {
     const source = backendScript?.textContent ?? '';
     const pattern = /^([ \t]*)export\s+default\s+/m;
     if (!pattern.test(source)) {
@@ -406,8 +416,7 @@
       configurable: true,
       set(value) {
         delete window[receiver];
-        if (typeof value?.fetch === 'function') ok(value);
-        else ng(new Error('export default したものに fetch がありません'));
+        ok(value);
       },
     });
 
@@ -421,13 +430,22 @@
   // ==========================================
   // 9. 起動：HTML を読み終えたら自動で始める
   // ==========================================
+  const readSql = async (el) => {
+    if (!el.src) return el.textContent;
+    const res = await originalFetch(el.src);
+    if (!res.ok) throw new Error(`SQL を読み込めません: ${el.src}（HTTP ${res.status}）`);
+    return res.text();
+  };
+
   async function start() {
     // 先に htmx を読み込んでも、リクエストは ready まで待つ
     import(HTMX);
-    const migrations = [...document.querySelectorAll('script[type="text/sql"]')]
-      .map((el) => el.textContent);
+    const sqlScripts = [...document.querySelectorAll('script[type="text/sql"]')];
     try {
-      [backend] = await Promise.all([loadBackend(), openDb(APP_NAME, migrations)]);
+      [backend] = await Promise.all([
+        loadBackend(),
+        Promise.all(sqlScripts.map(readSql)).then((migrations) => openDb(APP_NAME, migrations)),
+      ]);
       restoreToken(APP_NAME);
       findOrCreateUser(await verifyToken(currentToken));
       await flush();
@@ -435,6 +453,9 @@
       notifyToolbar();
     } catch (e) {
       startFailed = true;
+      if (location.protocol === 'file:' && (backendScript?.src || sqlScripts.some((el) => el.src))) {
+        console.error('file:// では外部ファイルのバックエンドを読み込めないことがあります。ローカルサーバーで開いてください');
+      }
       notifyToolbar();
       markFailed(e);
       throw e;
